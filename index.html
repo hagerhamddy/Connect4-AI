@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connect 4 vs AI</title>
+<style>
+:root{--bg:#f4efe6;--fg:#101826;--muted:#4b5565;--card:#fffaf0;--line:#d9d0bd;--board:#1d4ed8;--hole:#eaf2ff;--red:#e5484d;--yellow:#f5c542;--s:min(11.5vw,68px);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101826;--fg:#f4efe6;--muted:#b8c0cc;--card:#1b2638;--line:#2e3b52;--hole:#0b1226;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101826;--fg:#f4efe6;--muted:#b8c0cc;--card:#1b2638;--line:#2e3b52;--hole:#0b1226;color-scheme:dark}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;display:flex;flex-direction:column;align-items:center;padding:20px 12px 32px}
+h1{font-size:clamp(24px,6vw,36px);margin:4px 0 14px;text-align:center}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:center;align-items:center;margin-bottom:14px}
+.bar label{display:flex;gap:6px;align-items:center;font-size:15px;color:var(--muted)}
+select,button{font:inherit;font-size:15px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button{cursor:pointer;font-weight:600}
+#status{font-size:20px;font-weight:700;min-height:28px;margin:6px 0 2px;text-align:center}
+#info,#score{font-size:14px;color:var(--muted);text-align:center;min-height:20px;margin:2px 0}
+#board{display:flex;gap:6px;background:var(--board);padding:10px;border-radius:16px;margin:12px 0;max-width:100%;overflow:hidden}
+.col{display:flex;flex-direction:column;gap:6px;border-radius:10px;cursor:pointer}
+.col:hover{background:rgba(255,255,255,.16)}
+.cell{width:var(--s);height:var(--s);border-radius:50%;background:var(--hole);overflow:hidden;position:relative}
+.disc{position:absolute;inset:0;border-radius:50%}
+.p1{background:var(--yellow)}.p2{background:var(--red)}
+.fall{animation:fall .4s cubic-bezier(.5,0,.9,.6)}
+@keyframes fall{from{transform:translateY(var(--d))}to{transform:none}}
+.win{box-shadow:0 0 0 4px #fff inset}
+.note{max-width:520px;font-size:14px;color:var(--muted);text-align:center;margin-top:6px}
+</style>
+</head>
+<body>
+<h1>Connect 4 vs the computer</h1>
+<div class="bar">
+<label>Depth <select id="depth"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+<label>Evaluation <select id="evalSel"><option value="hand">Hand-written</option><option value="learned">Learned</option></select></label>
+<label>Starts <select id="first"><option value="you">You</option><option value="cpu">Computer</option></select></label>
+<button id="newBtn">New game</button>
+</div>
+<div id="status"></div>
+<div id="board" role="group" aria-label="Connect 4 board"></div>
+<div id="info"></div>
+<div id="score"></div>
+<p class="note">You are yellow, the computer is red. It looks a few moves ahead with Minimax and Alpha-Beta pruning, and judges the board with three features: center, threes and twos. A higher depth makes it stronger.</p>
+<script>
+const R=6,C=7,HUMAN=1,CPU=2;
+const LINES=[];
+for(let r=0;r<R;r++)for(let c=0;c<C;c++)for(const [dr,dc] of [[0,1],[1,0],[1,1],[1,-1]]){
+  const er=r+3*dr,ec=c+3*dc;
+  if(er<R&&ec>=0&&ec<C)LINES.push([0,1,2,3].map(k=>(r+k*dr)*C+c+k*dc));
+}
+const ORDER=[3,2,4,1,5,0,6];
+let b,over,busy,lastIdx,winLine,score={you:0,cpu:0,draw:0};
+const $=id=>document.getElementById(id);
+
+function winnerOf(b){for(const L of LINES){const v=b[L[0]];if(v&&v===b[L[1]]&&v===b[L[2]]&&v===b[L[3]])return v}return 0}
+function winLineOf(b){for(const L of LINES){const v=b[L[0]];if(v&&v===b[L[1]]&&v===b[L[2]]&&v===b[L[3]])return L}return null}
+function dropRow(b,c){for(let r=R-1;r>=0;r--)if(b[r*C+c]===0)return r;return -1}
+function evalBoard(b){
+  let ctr=0;
+  for(let r=0;r<R;r++){const v=b[r*C+3];if(v===CPU)ctr++;else if(v===HUMAN)ctr--}
+  let th=0,tw=0;
+  for(const L of LINES){
+    let x=0,o=0,e=0;
+    for(const i of L){const v=b[i];if(v===CPU)x++;else if(v===HUMAN)o++;else e++}
+    if(o===0&&e===1)th++;else if(x===0&&e===1)th--;
+    else if(o===0&&e===2)tw++;else if(x===0&&e===2)tw--;
+  }
+  if($("evalSel").value==="learned")return 0.020*ctr+0.132*th+0.048*tw+0.084;
+  return 3*ctr+5*th+2*tw;
+}
+function ab(depth,alpha,beta,max,cnt){
+  cnt.n++;
+  const w=winnerOf(b);
+  if(w===CPU)return 1000+depth;
+  if(w===HUMAN)return -1000-depth;
+  if(depth===0)return evalBoard(b);
+  let any=false,best=max?-1e9:1e9;
+  for(const c of ORDER){
+    const r=dropRow(b,c);if(r<0)continue;
+    any=true;
+    b[r*C+c]=max?CPU:HUMAN;
+    const s=ab(depth-1,alpha,beta,!max,cnt);
+    b[r*C+c]=0;
+    if(max){if(s>best)best=s;if(best>alpha)alpha=best}
+    else{if(s<best)best=s;if(best<beta)beta=best}
+    if(alpha>=beta)break;
+  }
+  return any?best:0;
+}
+function pickMove(depth){
+  const cnt={n:0},t=performance.now();
+  let best=-1e9,moves=[];
+  for(let c=0;c<C;c++){
+    const r=dropRow(b,c);if(r<0)continue;
+    b[r*C+c]=CPU;
+    const s=ab(depth-1,-1e9,1e9,false,cnt);
+    b[r*C+c]=0;
+    if(s>best){best=s;moves=[c]}else if(s===best)moves.push(c);
+  }
+  return {col:moves[Math.floor(Math.random()*moves.length)],score:best,n:cnt.n,ms:performance.now()-t};
+}
+function render(){
+  const el=$("board");el.innerHTML="";
+  for(let c=0;c<C;c++){
+    const col=document.createElement("div");col.className="col";col.dataset.c=c;
+    for(let r=0;r<R;r++){
+      const i=r*C+c,cell=document.createElement("div");cell.className="cell";
+      if(b[i]){
+        const d=document.createElement("div");
+        d.className="disc "+(b[i]===HUMAN?"p1":"p2")+(i===lastIdx?" fall":"")+(winLine&&winLine.includes(i)?" win":"");
+        d.style.setProperty("--d",`${-(r+1)*112}%`);
+        cell.appendChild(d);
+      }
+      col.appendChild(cell);
+    }
+    el.appendChild(col);
+  }
+}
+function setStatus(t){$("status").textContent=t}
+function updScore(){$("score").textContent=`You ${score.you}  |  Computer ${score.cpu}  |  Draws ${score.draw}`}
+function place(c,p){
+  const r=dropRow(b,c);b[r*C+c]=p;lastIdx=r*C+c;
+  const w=winnerOf(b);
+  if(w){over=true;winLine=winLineOf(b);
+    if(w===HUMAN){score.you++;setStatus("You win!")}else{score.cpu++;setStatus("Computer wins!")}
+    updScore();
+  }else if(b.every(v=>v)){over=true;score.draw++;setStatus("It’s a draw!");updScore()}
+  render();
+}
+function cpuTurn(){
+  const res=pickMove(+$("depth").value);
+  place(res.col,CPU);
+  $("info").textContent=`Computer chose column ${res.col+1} · score ${res.score.toFixed(1)} · ${res.n.toLocaleString()} states explored · ${Math.round(res.ms)} ms`;
+  busy=false;
+  if(!over)setStatus("Your turn (yellow)");
+}
+function startCpu(){busy=true;setStatus("Computer is thinking…");setTimeout(cpuTurn,80)}
+function newGame(){
+  b=new Array(R*C).fill(0);over=false;busy=false;lastIdx=-1;winLine=null;
+  $("info").textContent="";updScore();render();
+  if($("first").value==="cpu")startCpu();else setStatus("Your turn (yellow)");
+}
+$("board").addEventListener("click",e=>{
+  const col=e.target.closest(".col");
+  if(!col||busy||over)return;
+  const c=+col.dataset.c;
+  if(dropRow(b,c)<0){setStatus("That column is full");return}
+  place(c,HUMAN);
+  if(!over)startCpu();
+});
+$("newBtn").addEventListener("click",newGame);
+newGame();
+</script>
+</body>
+</html>
